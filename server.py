@@ -6,6 +6,8 @@ import os
 import math
 import time
 import ssl
+import argparse
+import threading
 import numpy as np
 
 import torch
@@ -16,12 +18,14 @@ import torch.optim as optim
 import const
 from ConfEnv import ConfEnv
 from ConfAgent import Agent
+from ConnectionManager import ConnectionManager
 
-
+# Global variables
 app = Flask(__name__)
 CORS(app)
 api = Api(app)
 env = None
+sem = threading.Semaphore()
 
 def calculateReward(data):
     fluctuationPenalty = np.sum(np.abs(np.array(data['throughput']) - np.array(data['prev_throughput'])))
@@ -34,6 +38,9 @@ def calculateReward(data):
 @api.route('/predict')
 class Predicter(Resource):
     def post(self):
+        # Lock
+        sem.acquire()
+        
         curTime = time.time()
         data = request.json
         myPid = list(data.keys())[0] # participant Id of the caller
@@ -43,8 +50,8 @@ class Predicter(Resource):
         if data[myPid]['Summary']['Available_BW'] == LONG_MAX: # if available bw not specified
             dividedBW = 5.0
 
-        if not env.isAgentExist(myPid):
-            env.addNewAgent(myPid)
+        if not env.isParticipantExist(myPid):
+            env.addNewParticipant(myPid)
 
         # Save observations in env
         for p in oppoList:
@@ -90,7 +97,21 @@ class Predicter(Resource):
             nextActionIdx = 0
             returnObj[p] = nextActionIdx
 
+        # Release
+        sem.release()
         return returnObj
+
+@api.route('/connect')
+class Connecter(Resource):
+    def get(self):
+        userIp = request.remote_addr
+        pid = request.args.get('pid')
+        print(f'IP Address {userIp} and participant ID {pid} mapped!')
+        env.connectionManager.setConnection(userIp, pid)
+
+        return {
+            'code': 200
+        }
 
 @api.route('/test')
 class Hello(Resource):
@@ -99,6 +120,10 @@ class Hello(Resource):
             'isWorking': True,
         }
 
+parser = argparse.ArgumentParser(description='RLCC Server')
+parser.add_argument('--isTrain', default=False, action=argparse.BooleanOptionalAction)
+args = parser.parse_args()
+
 if __name__ == "__main__":    
     """ALGO PARAMS"""
     device = "cpu"
@@ -106,8 +131,12 @@ if __name__ == "__main__":
     env = ConfEnv()
     
     """ LEARNER SETUP """
-    agent = Agent(env=env).to(device)
+    agent = Agent(env=env, isTrain=args.isTrain).to(device)
+    env.setAgent(agent)
     optimizer = optim.Adam(agent.parameters(), lr=0.001, eps=1e-5)
+
+    cm = ConnectionManager()
+    env.setConnectionManager(cm)
 
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS)
     ssl_context.load_cert_chain(certfile='./cert/cert.crt', keyfile='./cert/cert.key')

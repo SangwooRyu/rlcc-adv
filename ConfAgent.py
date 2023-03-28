@@ -7,8 +7,9 @@ from torch.distributions.categorical import Categorical
 
 ## Agent
 class Agent(nn.Module):
-    def __init__(self, env):
+    def __init__(self, env, isTrain):
         super().__init__()
+        self.isTrain = isTrain
         self.critic = nn.Sequential(
             layer_init(nn.Linear(len(np.array(env.observation_space())), 64)),
             nn.Tanh(),

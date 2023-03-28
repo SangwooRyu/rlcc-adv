@@ -13,8 +13,10 @@ class ConfEnv():
         self.numObservationType = 4
         self.historySize = 5
 
-        self.agents = []
+        self.agent = None
         self.observations = {}
+
+        self.connectionManager = None
 
     @functools.lru_cache(maxsize=None)
     def action_space(self):
@@ -23,6 +25,14 @@ class ConfEnv():
     @functools.lru_cache(maxsize=None)
     def observation_space(self):
         return [0] * self.numObservationType * self.historySize
+
+    def setAgent(self, agent):
+        self.agent = agent
+        return
+
+    def setConnectionManager(self, cm):
+        self.connectionManager = cm
+        return
 
     def isParticipantExist(pid):
         if pid in self.observations:

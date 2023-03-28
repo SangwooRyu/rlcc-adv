@@ -5,7 +5,7 @@ Advanced version of rlcc
 - Using environment.yml file
 
 ```shell
-conda env create -f environmnet.yml
+conda env create -f environment.yml
 conda activate rlcc
 ```
 
