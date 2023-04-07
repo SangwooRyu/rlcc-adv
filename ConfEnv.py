@@ -16,8 +16,6 @@ class ConfEnv():
         self.agent = None
         self.observations = {}
 
-        self.connectionManager = None
-
     @functools.lru_cache(maxsize=None)
     def action_space(self):
         return self.layerType
@@ -30,25 +28,21 @@ class ConfEnv():
         self.agent = agent
         return
 
-    def setConnectionManager(self, cm):
-        self.connectionManager = cm
-        return
-
-    def isParticipantExist(pid):
+    def isParticipantExist(self, pid):
         if pid in self.observations:
             return True
         else:
             return False
     
-    def addNewParticipant(pid):
-        self.participants.append(pid)
+    def addNewParticipant(self, pid):
+        # self.participants.append(pid)
         self.observations[pid] = {}
 
-    def updateObservation(pid, oppoPid, obsType, obsVal):
-        if oppo_pid not in self.observations[pid]:
+    def updateObservation(self, pid, oppoPid, obsType, obsVal):
+        if oppoPid not in self.observations[pid]:
             self.observations[pid][oppoPid] = {}
             for typ in const.OBSERVATIONS:
-                self.observations[pid][oppoPid][typ] = [0.0, 0.0, 0.0, 0.0, 0.0]
+                self.observations[pid][oppoPid][typ] = [0.0 for _ in range(self.historySize)]
 
         if obsType == "prev_throughput":
             self.observations[pid][oppoPid][obsType] = copy.deepcopy(self.observations[pid][oppoPid]['throughput'])
@@ -56,5 +50,5 @@ class ConfEnv():
             self.observations[pid][oppoPid][obsType].insert(0, obsVal)
             self.observations[pid][oppoPid][obsType].pop()
 
-    def getObservation(pid, oppoPid):
+    def getObservation(self, pid, oppoPid):
         return self.observations[pid][oppoPid]

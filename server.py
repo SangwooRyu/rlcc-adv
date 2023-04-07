@@ -6,6 +6,8 @@ import os
 import math
 import time
 import ssl
+import signal
+import sys
 import argparse
 import threading
 import numpy as np
@@ -19,13 +21,33 @@ import const
 from ConfEnv import ConfEnv
 from ConfAgent import Agent
 from ConnectionManager import ConnectionManager
+from algos.storage import Storage
+from algos.ppo.PPOAgent import PPO
 
 # Global variables
 app = Flask(__name__)
 CORS(app)
 api = Api(app)
 env = None
-sem = threading.Semaphore()
+lock = threading.Lock()
+
+storages = {}
+timeSteps = {}
+isFirstRewards = {}
+
+parser = argparse.ArgumentParser(description='RLCC Server')
+parser.add_argument('--isTrain', default=False, action=argparse.BooleanOptionalAction)
+parser.add_argument('--algo', default='PPO')
+args = parser.parse_args()
+
+def sigint_handler(sig, frame):
+    print("Terminating...")
+    if args.isTrain:
+        print("Saving model...")
+        ppo.save_model("./model/")
+        # print(f"reward stats: mean: {np.mean(rewards)}, std: {np.std(rewards)}")
+
+    sys.exit(0)
 
 def calculateReward(data):
     fluctuationPenalty = np.sum(np.abs(np.array(data['throughput']) - np.array(data['prev_throughput'])))
@@ -39,7 +61,9 @@ def calculateReward(data):
 class Predicter(Resource):
     def post(self):
         # Lock
-        sem.acquire()
+        if args.isTrain: lock.acquire()
+
+        global storages, isFirstRewards
         
         curTime = time.time()
         data = request.json
@@ -47,16 +71,34 @@ class Predicter(Resource):
         oppoList = list(data[myPid].keys()) # target opponents of the caller
         dividedBW = (data[myPid]['Summary']['Available_BW'] / 1000000) / (len(oppoList) - 1) # in Mbps
 
-        if data[myPid]['Summary']['Available_BW'] == LONG_MAX: # if available bw not specified
+        if data[myPid]['Summary']['Available_BW'] == const.LONG_MAX: # if available bw not specified
             dividedBW = 5.0
 
         if not env.isParticipantExist(myPid):
             env.addNewParticipant(myPid)
 
+        if myPid not in storages:
+            storages[myPid] = {}
+
+        if myPid not in timeSteps:
+            timeSteps[myPid] = {}
+
+        if myPid not in isFirstRewards:
+            isFirstRewards[myPid] = {}
+
         # Save observations in env
         for p in oppoList:
             if p == "Summary":
                 continue
+
+            if p not in storages[myPid]:
+                storages[myPid][p] = Storage()
+
+            if p not in timeSteps[myPid]:
+                timeSteps[myPid][p] = 0
+
+            if p not in isFirstRewards[myPid]:
+                isFirstRewards[myPid][p] = True
             
             env.updateObservation(myPid, p, 'delay', data[myPid][p]['round_trip_time_ms'])
             env.updateObservation(myPid, p, 'bandwidth', dividedBW)
@@ -75,7 +117,7 @@ class Predicter(Resource):
                     else:
                         targetIdx -= 1
                 if str(targetIdx) in data[myPid][p]['layers']:
-                    env.updateObservation(myPid, p, 'throughput', data[myPid][p]['layers'][str(target_idx)]['bitrate'] / 1000000)
+                    env.updateObservation(myPid, p, 'throughput', data[myPid][p]['layers'][str(targetIdx)]['bitrate'] / 1000000)
                 else:
                     env.updateObservation(myPid, p, 'throughput', 0.0)
             else:
@@ -86,32 +128,55 @@ class Predicter(Resource):
         for p in oppoList:
             if p == "Summary":
                 continue
-            reward = calculateReward(env.getObservation(myPid, p))
-            newState_ = env.getObservation(myPid, p)['packetLoss'] + \
+
+            state_ = env.getObservation(myPid, p)['packetLoss'] + \
                         env.getObservation(myPid, p)['delay'] + \
                         env.getObservation(myPid, p)['jitter'] + \
                         env.getObservation(myPid, p)['bandwidth']
-            newState = np.array(newState_)
+            state = torch.Tensor(state_)
+
+            if args.isTrain:
+                actionIdx, _ = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                returnObj[p] = actionIdx
+
+                if not isFirstRewards[myPid][p]:
+                    reward = calculateReward(env.getObservation(myPid, p))
+                    storages[myPid][p].rewards.append(reward)
+                else:
+                    isFirstReward[myPid][p] = False
+
+                if timeSteps[myPid][p] < const.UPDATE_INTERVAL:
+                    timeSteps[myPid][p] += 1
+                else:
+                    storages[myPid][p].actions.pop()
+                    storages[myPid][p].values.pop()
+                    storages[myPid][p].states.pop()
+                    storages[myPid][p].logprobs.pop()
+
+                    nextValue = env.agent.get_value()
+                    storages[myPid][p].compute_returns(nextValue, const.GAMMA)
+
+                    policyLoss, valLoss = env.agent.update(storages[myPid][p])
+                    storages[myPid][p].clear_storage()
+                    print(f"--------------------\n"
+                        f"network updated: policy_loss: {policy_loss}, val_loss: {val_loss}\n"
+                        f"--------------------\n")
+                    sys.stdout.flush()
+
+                    timeSteps[myPid][p] = 0
+                    isFirstRewards[myPid][p] = True
+            else:
+                with torch.no_grad():
+                    actionIdx, _ = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                    returnObj[p] = actionIdx
 
             # Inference here with new state
-            nextActionIdx = 0
+            # nextActionIdx = 8
             returnObj[p] = nextActionIdx
 
         # Release
-        sem.release()
+        if args.isTrain: lock.release()
         return returnObj
-
-@api.route('/connect')
-class Connecter(Resource):
-    def get(self):
-        userIp = request.remote_addr
-        pid = request.args.get('pid')
-        print(f'IP Address {userIp} and participant ID {pid} mapped!')
-        env.connectionManager.setConnection(userIp, pid)
-
-        return {
-            'code': 200
-        }
 
 @api.route('/test')
 class Hello(Resource):
@@ -120,10 +185,6 @@ class Hello(Resource):
             'isWorking': True,
         }
 
-parser = argparse.ArgumentParser(description='RLCC Server')
-parser.add_argument('--isTrain', default=False, action=argparse.BooleanOptionalAction)
-args = parser.parse_args()
-
 if __name__ == "__main__":    
     """ALGO PARAMS"""
     device = "cpu"
@@ -131,12 +192,15 @@ if __name__ == "__main__":
     env = ConfEnv()
     
     """ LEARNER SETUP """
-    agent = Agent(env=env, isTrain=args.isTrain).to(device)
-    env.setAgent(agent)
-    optimizer = optim.Adam(agent.parameters(), lr=0.001, eps=1e-5)
+    if args.algo == 'PPO':
+        agent = PPO(const.STATE_DIM, const.ACTION_DIM, '')
+    else:
+        print('Invalid Algorithm! Terminating..')
+        sys.exit(1)
 
-    cm = ConnectionManager()
-    env.setConnectionManager(cm)
+    env.setAgent(agent)
+
+    signal.signal(signal.SIGINT, sigint_handler)
 
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS)
     ssl_context.load_cert_chain(certfile='./cert/cert.crt', keyfile='./cert/cert.key')
