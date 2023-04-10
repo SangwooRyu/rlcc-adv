@@ -33,7 +33,7 @@ class ActorCritic(nn.Module):
         action = dist.sample()
         action_logprob = dist.log_prob(action)
 
-        return action.item(), action_logprob, value
+        return action, action_logprob, value
 
     def evaluate(self, state, action):
         value = self.critic(state)

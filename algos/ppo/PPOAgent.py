@@ -39,7 +39,7 @@ class PPO:
             storage.values.append(value)
             storage.states.append(state)
             storage.actions.append(action)
-        return action, action_mean
+        return action.item()
 
     def get_value(self, state):
         return self.policy_old.critic(state)
@@ -49,17 +49,20 @@ class PPO:
         episode_value_loss = 0
         if self.use_gae:
             raise NotImplementedError
-        advantages = (torch.tensor(storage.returns) - torch.tensor(storage.values)).detach()
-        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-5)
+        # advantages = (torch.tensor(storage.returns) - torch.tensor(storage.values)).detach()
+        # advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-5)
 
         old_states = torch.squeeze(torch.stack(storage.states).to(self.device), 1).detach()
         old_actions = torch.squeeze(torch.stack(storage.actions).to(self.device), 1).detach()
         old_action_logprobs = torch.squeeze(torch.stack(storage.logprobs), 1).to(self.device).detach()
-        old_returns = torch.squeeze(torch.stack(storage.returns), 1).to(self.device).detach()
+        # old_returns = torch.squeeze(torch.stack(storage.returns), 1).to(self.device).detach()
+        old_returns = torch.tensor(storage.returns).to(self.device)
+        old_returns = (old_returns - old_returns.mean()) / (old_returns.std() + 1e-5)
 
         for t in range(self.ppo_epoch):
             logprobs, state_values, dist_entropy = self.policy.evaluate(old_states, old_actions)
             ratios = torch.exp(logprobs - old_action_logprobs)
+            advantages = old_returns - state_values.detach()
 
             surr1 = ratios * advantages
             surr2 = torch.clamp(ratios, 1-self.ppo_clip, 1+self.ppo_clip) * advantages

@@ -11,6 +11,8 @@ import sys
 import argparse
 import threading
 import numpy as np
+import json
+from datetime import datetime
 
 import torch
 import torch.nn as nn
@@ -34,6 +36,7 @@ lock = threading.Lock()
 storages = {}
 timeSteps = {}
 isFirstRewards = {}
+losses = {}
 
 parser = argparse.ArgumentParser(description='RLCC Server')
 parser.add_argument('--isTrain', default=False, action=argparse.BooleanOptionalAction)
@@ -41,19 +44,35 @@ parser.add_argument('--algo', default='PPO')
 args = parser.parse_args()
 
 def sigint_handler(sig, frame):
+    global losses
+
     print("Terminating...")
     if args.isTrain:
         print("Saving model...")
-        ppo.save_model("./model/")
+        env.agent.save_model("./model/")
+
+        lock.acquire()
+        print("Saving losses..")
+        timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+        json_obj = json.dumps(losses)
+        lock.release()
+
+        filename_ = f"result_loss_{timestr}.json"
+        resfile = open(f'./result/{filename_}', "w")
+        resfile.write(json_obj)
+        resfile.close()
         # print(f"reward stats: mean: {np.mean(rewards)}, std: {np.std(rewards)}")
 
     sys.exit(0)
+
+def clip(value, min_val, max_val):
+    return max(min(max_val, value), min_val)
 
 def calculateReward(data):
     fluctuationPenalty = np.sum(np.abs(np.array(data['throughput']) - np.array(data['prev_throughput'])))
     reward = const.QOE_PARAM[0] * sum(data['throughput']) - \
             const.QOE_PARAM[1] * sum(data['packetLoss']) - \
-            const.QOE_PARAM[2] * math.log10(abs(sum(data['delay'])) + 1) - \
+            const.QOE_PARAM[2] * sum(data['delay']) - \
             const.QOE_PARAM[3] * fluctuationPenalty
     return reward
 
@@ -63,7 +82,7 @@ class Predicter(Resource):
         # Lock
         if args.isTrain: lock.acquire()
 
-        global storages, isFirstRewards
+        global storages, timeSteps, isFirstRewards, losses
         
         curTime = time.time()
         data = request.json
@@ -86,6 +105,9 @@ class Predicter(Resource):
         if myPid not in isFirstRewards:
             isFirstRewards[myPid] = {}
 
+        if myPid not in losses:
+            losses[myPid] = {}
+
         # Save observations in env
         for p in oppoList:
             if p == "Summary":
@@ -100,9 +122,12 @@ class Predicter(Resource):
             if p not in isFirstRewards[myPid]:
                 isFirstRewards[myPid][p] = True
             
-            env.updateObservation(myPid, p, 'delay', data[myPid][p]['round_trip_time_ms'])
+            if p not in losses[myPid]:
+                losses[myPid][p] = []
+
+            env.updateObservation(myPid, p, 'delay', clip(data[myPid][p]['round_trip_time_ms'], const.MIN_RTT_MS, const.MAX_RTT_MS))
             env.updateObservation(myPid, p, 'bandwidth', dividedBW)
-            env.updateObservation(myPid, p, 'jitter', data[myPid][p]['jitter_ms'])
+            env.updateObservation(myPid, p, 'jitter', clip(data[myPid][p]['jitter_ms'], const.MIN_JITTER_MS, const.MAX_JITTER_MS))
             env.updateObservation(myPid, p, 'packetLoss', 0 if data[myPid][p]['pkt_received'] == 0 else (data[myPid][p]['pkt_lost'] / (data[myPid][p]['pkt_received'] + data[myPid][p]['pkt_lost'])))
             env.updateObservation(myPid, p, 'prev_throughput', 0)
             targetIdx = 0
@@ -136,14 +161,14 @@ class Predicter(Resource):
             state = torch.Tensor(state_)
 
             if args.isTrain:
-                actionIdx, _ = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
                 returnObj[p] = actionIdx
 
                 if not isFirstRewards[myPid][p]:
                     reward = calculateReward(env.getObservation(myPid, p))
                     storages[myPid][p].rewards.append(reward)
                 else:
-                    isFirstReward[myPid][p] = False
+                    isFirstRewards[myPid][p] = False
 
                 if timeSteps[myPid][p] < const.UPDATE_INTERVAL:
                     timeSteps[myPid][p] += 1
@@ -153,30 +178,56 @@ class Predicter(Resource):
                     storages[myPid][p].states.pop()
                     storages[myPid][p].logprobs.pop()
 
-                    nextValue = env.agent.get_value()
+                    nextValue = env.agent.get_value(state)
                     storages[myPid][p].compute_returns(nextValue, const.GAMMA)
 
                     policyLoss, valLoss = env.agent.update(storages[myPid][p])
                     storages[myPid][p].clear_storage()
                     print(f"--------------------\n"
-                        f"network updated: policy_loss: {policy_loss}, val_loss: {val_loss}\n"
+                        f"network updated: policy_loss: {policyLoss}, val_loss: {valLoss}\n"
                         f"--------------------\n")
                     sys.stdout.flush()
 
                     timeSteps[myPid][p] = 0
                     isFirstRewards[myPid][p] = True
+
+                    losses[myPid][p].append([curTime, policyLoss.item(), valLoss.item()])
             else:
                 with torch.no_grad():
-                    actionIdx, _ = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                    actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
                     returnObj[p] = actionIdx
 
             # Inference here with new state
             # nextActionIdx = 8
-            returnObj[p] = nextActionIdx
+            # returnObj[p] = nextActionIdx
 
         # Release
         if args.isTrain: lock.release()
         return returnObj
+
+@api.route('/save')
+class Collector(Resource):
+    def get(self):
+        global losses
+        
+        print("Saving model...")
+        env.agent.save_model("./model/")
+
+        lock.acquire()
+        print("Saving losses..")
+        timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+        json_obj = json.dumps(losses)
+        lock.release()
+
+        filename_ = f"result_loss_{timestr}.json"
+        resfile = open(f'./result/{filename_}', "w")
+        resfile.write(json_obj)
+        resfile.close()
+        
+        return {
+            'code': 200
+        }
+
 
 @api.route('/test')
 class Hello(Resource):
