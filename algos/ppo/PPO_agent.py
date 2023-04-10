@@ -5,7 +5,8 @@ import torch
 import numpy as np
 import time
 from torch import nn
-from .ActorCritic import ActorCritic
+
+from ..ActorCritic import ActorCritic
 from .PPO_const import *
 
 class PPO:

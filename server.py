@@ -23,8 +23,11 @@ import const
 from ConfEnv import ConfEnv
 from ConfAgent import Agent
 from ConnectionManager import ConnectionManager
+
 from algos.storage import Storage
-from algos.ppo.PPOAgent import PPO
+from algos.ppo.PPO_agent import PPO
+from algos.a2c.A2C_agent import A2C
+from algos.reinforce.REINFORCE_agent import REINFORCE
 
 # Global variables
 app = Flask(__name__)
@@ -174,24 +177,36 @@ class Predicter(Resource):
                     timeSteps[myPid][p] += 1
                 else:
                     storages[myPid][p].actions.pop()
-                    storages[myPid][p].values.pop()
                     storages[myPid][p].states.pop()
                     storages[myPid][p].logprobs.pop()
+                    
+                    if args.algo == 'PPO' or args.algo == 'A2C':
+                        storages[myPid][p].values.pop()
 
-                    nextValue = env.agent.get_value(state)
-                    storages[myPid][p].compute_returns(nextValue, const.GAMMA)
+                        nextValue = env.agent.get_value(state)
+                        storages[myPid][p].compute_returns(nextValue, const.GAMMA)
 
-                    policyLoss, valLoss = env.agent.update(storages[myPid][p])
-                    storages[myPid][p].clear_storage()
-                    print(f"--------------------\n"
-                        f"network updated: policy_loss: {policyLoss}, val_loss: {valLoss}\n"
-                        f"--------------------\n")
-                    sys.stdout.flush()
+                        policyLoss, valLoss = env.agent.update(storages[myPid][p])
+                        storages[myPid][p].clear_storage()
+                        print(f"--------------------\n"
+                            f"Network updated: policy_loss: {policyLoss}, val_loss: {valLoss}\n"
+                            f"--------------------\n")
+                        sys.stdout.flush()
+
+                        losses[myPid][p].append([curTime, policyLoss.item(), valLoss.item()])
+                    else:
+                        storages[myPid][p].compute_returns(0, const.GAMMA)
+                        meanLoss = env.agent.update(storages[myPid][p])
+                        storages[myPid][p].clear_storage()
+                        print(f"--------------------\n"
+                            f"Network updated: loss: {meanLoss}\n"
+                            f"--------------------\n")
+                        sys.stdout.flush()
+                        losses[myPid][p].append([curTime, meanLoss.item()])
 
                     timeSteps[myPid][p] = 0
                     isFirstRewards[myPid][p] = True
-
-                    losses[myPid][p].append([curTime, policyLoss.item(), valLoss.item()])
+                    
             else:
                 with torch.no_grad():
                     actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
@@ -245,6 +260,10 @@ if __name__ == "__main__":
     """ LEARNER SETUP """
     if args.algo == 'PPO':
         agent = PPO(const.STATE_DIM, const.ACTION_DIM, '')
+    elif args.algo == 'A2C':
+        agent = A2C(const.STATE_DIM, const.ACTION_DIM, '')
+    elif args.algo == 'REINFORCE':
+        agent = REINFORCE(const.STATE_DIM, const.ACTION_DIM, '')
     else:
         print('Invalid Algorithm! Terminating..')
         sys.exit(1)
