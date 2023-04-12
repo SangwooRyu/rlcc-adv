@@ -50,7 +50,6 @@ class A2C:
         value_loss = advantages.pow(2).mean()
         policy_loss = -(advantages * logprobs).mean()
         loss = policy_loss + value_loss
-        print(policy_loss, value_loss, loss)
 
         self.optimizer.zero_grad()
         loss.backward()

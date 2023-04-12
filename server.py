@@ -21,8 +21,6 @@ import torch.optim as optim
 
 import const
 from ConfEnv import ConfEnv
-from ConfAgent import Agent
-from ConnectionManager import ConnectionManager
 
 from algos.storage import Storage
 from algos.ppo.PPO_agent import PPO
