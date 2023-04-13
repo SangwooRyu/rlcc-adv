@@ -38,10 +38,12 @@ storages = {}
 timeSteps = {}
 isFirstRewards = {}
 losses = {}
+stats = {}
 
 parser = argparse.ArgumentParser(description='RLCC Server')
 parser.add_argument('--isTrain', default=False, action=argparse.BooleanOptionalAction)
 parser.add_argument('--algo', default='PPO')
+parser.add_argument('--modelPath', default='')
 args = parser.parse_args()
 
 def sigint_handler(sig, frame):
@@ -52,22 +54,14 @@ def sigint_handler(sig, frame):
         print("Saving model...")
         env.agent.save_model("./model/")
 
-        lock.acquire()
-        print("Saving losses..")
-        timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
-        json_obj = json.dumps(losses)
-        lock.release()
-
-        filename_ = f"result_loss_{timestr}.json"
-        resfile = open(f'./result/{filename_}', "w")
-        resfile.write(json_obj)
-        resfile.close()
-        # print(f"reward stats: mean: {np.mean(rewards)}, std: {np.std(rewards)}")
-
     sys.exit(0)
 
 def clip(value, min_val, max_val):
     return max(min(max_val, value), min_val)
+
+def calculateNormDelay(value):
+    value = clip(value, const.MIN_RTT_MS, const.MAX_RTT_MS)
+    return (value - const.MIN_RTT_MS) / (const.MAX_RTT_MS - const.MIN_RTT_MS)
 
 def calculateReward(data):
     fluctuationPenalty = np.sum(np.abs(np.array(data['throughput']) - np.array(data['prev_throughput'])))
@@ -83,7 +77,7 @@ class Predicter(Resource):
         # Lock
         if args.isTrain: lock.acquire()
 
-        global storages, timeSteps, isFirstRewards, losses
+        global storages, timeSteps, isFirstRewards, losses, stats
         
         curTime = time.time()
         data = request.json
@@ -109,6 +103,9 @@ class Predicter(Resource):
         if myPid not in losses:
             losses[myPid] = {}
 
+        if not args.isTrain and myPid not in stats:
+            stats[myPid] = {}
+
         # Save observations in env
         for p in oppoList:
             if p == "Summary":
@@ -126,7 +123,7 @@ class Predicter(Resource):
             if p not in losses[myPid]:
                 losses[myPid][p] = []
 
-            env.updateObservation(myPid, p, 'delay', clip(data[myPid][p]['round_trip_time_ms'], const.MIN_RTT_MS, const.MAX_RTT_MS))
+            env.updateObservation(myPid, p, 'delay', calculateNormDelay(data[myPid][p]['round_trip_time_ms']))
             env.updateObservation(myPid, p, 'bandwidth', dividedBW)
             env.updateObservation(myPid, p, 'jitter', clip(data[myPid][p]['jitter_ms'], const.MIN_JITTER_MS, const.MAX_JITTER_MS))
             env.updateObservation(myPid, p, 'packetLoss', 0 if data[myPid][p]['pkt_received'] == 0 else (data[myPid][p]['pkt_lost'] / (data[myPid][p]['pkt_received'] + data[myPid][p]['pkt_lost'])))
@@ -148,6 +145,11 @@ class Predicter(Resource):
                     env.updateObservation(myPid, p, 'throughput', 0.0)
             else:
                 env.updateObservation(myPid, p, 'throughput', 0.0)
+
+            if not args.isTrain:
+                if p not in stats[myPid]:
+                    stats[myPid][p] = []
+                stats[myPid][p].append([curTime, env.getObservation(myPid, p)['throughput'][0], env.getObservation(myPid, p)['packetLoss'][0], env.getObservation(myPid, p)['delay'][0], env.getObservation(myPid, p)['jitter'][0]])
 
         # Infer target layer idx and return
         returnObj = {}
@@ -221,21 +223,33 @@ class Predicter(Resource):
 @api.route('/save')
 class Collector(Resource):
     def get(self):
-        global losses
+        global losses, stats
         
-        print("Saving model...")
-        env.agent.save_model("./model/")
+        if args.isTrain:
+            print("Saving model...")
+            env.agent.save_model("./model/")
 
-        lock.acquire()
-        print("Saving losses..")
-        timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
-        json_obj = json.dumps(losses)
-        lock.release()
+            lock.acquire()
+            print("Saving losses..")
+            timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+            json_obj = json.dumps(losses)
+            lock.release()
 
-        filename_ = f"result_loss_{timestr}.json"
-        resfile = open(f'./result/{filename_}', "w")
-        resfile.write(json_obj)
-        resfile.close()
+            filename_ = f"result_loss_{timestr}_{args.algo}.json"
+            resfile = open(f'./result/{filename_}', "w")
+            resfile.write(json_obj)
+            resfile.close()
+        else:
+            lock.acquire()
+            print("Saving stats..")
+            timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+            json_obj = json.dumps(stats)
+            lock.release()
+
+            filename_ = f"result_stats_{timestr}_{args.algo}.json"
+            resfile = open(f'./result/{filename_}', "w")
+            resfile.write(json_obj)
+            resfile.close()
         
         return {
             'code': 200
@@ -257,11 +271,11 @@ if __name__ == "__main__":
     
     """ LEARNER SETUP """
     if args.algo == 'PPO':
-        agent = PPO(const.STATE_DIM, const.ACTION_DIM, '')
+        agent = PPO(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'A2C':
-        agent = A2C(const.STATE_DIM, const.ACTION_DIM, '')
+        agent = A2C(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'REINFORCE':
-        agent = REINFORCE(const.STATE_DIM, const.ACTION_DIM, '')
+        agent = REINFORCE(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     else:
         print('Invalid Algorithm! Terminating..')
         sys.exit(1)
