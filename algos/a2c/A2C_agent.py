@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import sys
 import torch
 import numpy as np
 import time
@@ -39,7 +40,13 @@ class A2C:
     def get_value(self, state):
         return self.policy.critic(state)
 
-    def update(self, storage):
+    def update(self, storage, state, losses, timestamp):
+        storage.values.pop()
+        next_value = self.get_value(state)
+        storage.compute_returns(next_value, GAMMA)
+
+        ## UPDATE ##
+
         states = torch.squeeze(torch.stack(storage.states).to(self.device), 1).detach()
         actions = torch.squeeze(torch.stack(storage.actions).to(self.device), 1).detach()
         returns = torch.tensor(storage.returns).to(self.device)
@@ -54,8 +61,20 @@ class A2C:
         self.optimizer.zero_grad()
         loss.backward()
         self.optimizer.step()
+        ## UPDATE_END ##
 
-        return policy_loss.detach(), value_loss.detach() 
+        policy_loss = policy_loss.detach()
+        value_loss = value_loss.detach()
+
+        storage.clear_storage()
+        print(f"--------------------\n"
+            f"Network updated: policy_loss: {policy_loss}, val_loss: {value_loss}\n"
+            f"--------------------\n")
+        sys.stdout.flush()
+
+        losses.append([timestamp, policy_loss.item(), value_loss.item()])
+
+        return
         
 
     def save_model(self, data_path):

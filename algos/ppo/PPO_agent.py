@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import sys
 import torch
 import numpy as np
 import time
@@ -45,7 +46,12 @@ class PPO:
     def get_value(self, state):
         return self.policy_old.critic(state)
 
-    def update(self, storage):
+    def update(self, storage, state, losses, timestamp):
+        storage.values.pop()
+        next_value = self.get_value(state)
+        storage.compute_returns(next_value, GAMMA)
+
+        ## UPDATE ##
         episode_policy_loss = 0
         episode_value_loss = 0
         if self.use_gae:
@@ -80,7 +86,20 @@ class PPO:
             episode_value_loss += value_loss.detach()
 
         self.policy_old.load_state_dict(self.policy.state_dict())
-        return episode_policy_loss / self.ppo_epoch, episode_value_loss / self.ppo_epoch
+        ## UPDATE_END ##
+
+        policy_loss = episode_policy_loss / self.ppo_epoch
+        value_loss = episode_value_loss / self.ppo_epoch
+
+        storage.clear_storage()
+        print(f"--------------------\n"
+            f"Network updated: policy_loss: {policy_loss}, val_loss: {value_loss}\n"
+            f"--------------------\n")
+        sys.stdout.flush()
+
+        losses.append([timestamp, policy_loss.item(), value_loss.item()])
+        
+        return
 
     def save_model(self, data_path):
         torch.save(self.policy.state_dict(), '{}ppo_{}.pth'.format(data_path, time.strftime("%Y_%m_%d_%H_%M_%S", time.localtime())))

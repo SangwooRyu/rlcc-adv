@@ -197,29 +197,7 @@ class Predicter(Resource):
                         storages[myPid][p].states.pop()
                         storages[myPid][p].logprobs.pop()
                         
-                        if args.algo == 'PPO' or args.algo == 'A2C':
-                            storages[myPid][p].values.pop()
-
-                            nextValue = env.agent.get_value(state)
-                            storages[myPid][p].compute_returns(nextValue, const.GAMMA)
-
-                            policyLoss, valLoss = env.agent.update(storages[myPid][p])
-                            storages[myPid][p].clear_storage()
-                            print(f"--------------------\n"
-                                f"Network updated: policy_loss: {policyLoss}, val_loss: {valLoss}\n"
-                                f"--------------------\n")
-                            sys.stdout.flush()
-
-                            losses[myPid][p].append([curTime, policyLoss.item(), valLoss.item()])
-                        else:
-                            storages[myPid][p].compute_returns(0, const.GAMMA)
-                            meanLoss = env.agent.update(storages[myPid][p])
-                            storages[myPid][p].clear_storage()
-                            print(f"--------------------\n"
-                                f"Network updated: loss: {meanLoss}\n"
-                                f"--------------------\n")
-                            sys.stdout.flush()
-                            losses[myPid][p].append([curTime, meanLoss.item()])
+                        env.agent.update(storages[myPid][p], state, losses[myPid][p], curTime)
 
                         timeSteps[myPid][p] = 0
                         isFirstRewards[myPid][p] = True
@@ -314,7 +292,6 @@ if __name__ == "__main__":
     log_fp.write(f"\nPRETRAINED: {args.modelPath if args.modelPath else 'NO'}")
     log_fp.write("\nCurrent config: ")
     log_fp.write(f"\nUPDATE_INTERVAL: {const.UPDATE_INTERVAL}")
-    log_fp.write(f"\nGAMMA: {const.GAMMA}")
     log_fp.write(f"\nQOE_PARAM: {const.QOE_PARAM}")
     log_fp.close()
 

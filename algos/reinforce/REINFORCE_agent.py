@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import sys
 import torch
 import numpy as np
 import time
@@ -57,7 +58,10 @@ class REINFORCE:
             storage.actions.append(action)
         return action.item()
 
-    def update(self, storage):
+    def update(self, storage, state, losses, timestamp):
+        storage.compute_returns(0, GAMMA)
+
+        ## UPDATE ##
         logprobs = torch.tensor(storage.logprobs).to(self.device)
         returns = torch.tensor(storage.returns).to(self.device)
         returns = (returns - returns.mean()) / (returns.std() + 1e-5)
@@ -72,8 +76,17 @@ class REINFORCE:
         mean_loss.requires_grad_(True)
         mean_loss.backward()
         self.optimizer.step()
+        ## UPDATE_END ##
 
-        return mean_loss
+        storage.clear_storage()
+        print(f"--------------------\n"
+            f"Network updated: loss: {mean_loss}\n"
+            f"--------------------\n")
+        sys.stdout.flush()
+
+        losses.append([timestamp, mean_loss.item()])
+
+        return
 
 
     def save_model(self, data_path):
