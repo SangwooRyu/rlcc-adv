@@ -166,3 +166,4 @@ result/
 model/
 *.pt
 *.pth
+run_log.txt

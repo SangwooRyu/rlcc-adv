@@ -34,6 +34,8 @@ api = Api(app)
 env = None
 lock = threading.Lock()
 
+log_fp = None
+
 storages = {}
 timeSteps = {}
 isFirstRewards = {}
@@ -53,6 +55,10 @@ def sigint_handler(sig, frame):
     if args.isTrain:
         print("Saving model...")
         env.agent.save_model("./model/")
+
+    log_fp = open('run_log.txt', 'a')
+    log_fp.write("\n###### END ######\n")
+    log_fp.close()
 
     sys.exit(0)
 
@@ -153,68 +159,75 @@ class Predicter(Resource):
 
         # Infer target layer idx and return
         returnObj = {}
-        for p in oppoList:
-            if p == "Summary":
-                continue
 
-            state_ = env.getObservation(myPid, p)['packetLoss'] + \
-                        env.getObservation(myPid, p)['delay'] + \
-                        env.getObservation(myPid, p)['jitter'] + \
-                        env.getObservation(myPid, p)['bandwidth']
-            state = torch.Tensor(state_)
+        if args.algo == 'ORIGINAL':
+            # Do something
+            returnObj['useRL'] = 0
+            for p in oppoList:
+                if p == "Summary":
+                    continue
+                returnObj[p] = -1
 
-            if args.isTrain:
-                actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
-                returnObj[p] = actionIdx
+        else:
+            returnObj['useRL'] = 1
+            for p in oppoList:
+                if p == "Summary":
+                    continue
 
-                if not isFirstRewards[myPid][p]:
-                    reward = calculateReward(env.getObservation(myPid, p))
-                    storages[myPid][p].rewards.append(reward)
-                else:
-                    isFirstRewards[myPid][p] = False
+                state_ = env.getObservation(myPid, p)['packetLoss'] + \
+                            env.getObservation(myPid, p)['delay'] + \
+                            env.getObservation(myPid, p)['jitter'] + \
+                            env.getObservation(myPid, p)['bandwidth']
+                state = torch.Tensor(state_)
 
-                if timeSteps[myPid][p] < const.UPDATE_INTERVAL:
-                    timeSteps[myPid][p] += 1
-                else:
-                    storages[myPid][p].actions.pop()
-                    storages[myPid][p].states.pop()
-                    storages[myPid][p].logprobs.pop()
-                    
-                    if args.algo == 'PPO' or args.algo == 'A2C':
-                        storages[myPid][p].values.pop()
-
-                        nextValue = env.agent.get_value(state)
-                        storages[myPid][p].compute_returns(nextValue, const.GAMMA)
-
-                        policyLoss, valLoss = env.agent.update(storages[myPid][p])
-                        storages[myPid][p].clear_storage()
-                        print(f"--------------------\n"
-                            f"Network updated: policy_loss: {policyLoss}, val_loss: {valLoss}\n"
-                            f"--------------------\n")
-                        sys.stdout.flush()
-
-                        losses[myPid][p].append([curTime, policyLoss.item(), valLoss.item()])
-                    else:
-                        storages[myPid][p].compute_returns(0, const.GAMMA)
-                        meanLoss = env.agent.update(storages[myPid][p])
-                        storages[myPid][p].clear_storage()
-                        print(f"--------------------\n"
-                            f"Network updated: loss: {meanLoss}\n"
-                            f"--------------------\n")
-                        sys.stdout.flush()
-                        losses[myPid][p].append([curTime, meanLoss.item()])
-
-                    timeSteps[myPid][p] = 0
-                    isFirstRewards[myPid][p] = True
-                    
-            else:
-                with torch.no_grad():
+                if args.isTrain:
                     actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
                     returnObj[p] = actionIdx
 
-            # Inference here with new state
-            # nextActionIdx = 8
-            # returnObj[p] = nextActionIdx
+                    if not isFirstRewards[myPid][p]:
+                        reward = calculateReward(env.getObservation(myPid, p))
+                        storages[myPid][p].rewards.append(reward)
+                    else:
+                        isFirstRewards[myPid][p] = False
+
+                    if timeSteps[myPid][p] < const.UPDATE_INTERVAL:
+                        timeSteps[myPid][p] += 1
+                    else:
+                        storages[myPid][p].actions.pop()
+                        storages[myPid][p].states.pop()
+                        storages[myPid][p].logprobs.pop()
+                        
+                        if args.algo == 'PPO' or args.algo == 'A2C':
+                            storages[myPid][p].values.pop()
+
+                            nextValue = env.agent.get_value(state)
+                            storages[myPid][p].compute_returns(nextValue, const.GAMMA)
+
+                            policyLoss, valLoss = env.agent.update(storages[myPid][p])
+                            storages[myPid][p].clear_storage()
+                            print(f"--------------------\n"
+                                f"Network updated: policy_loss: {policyLoss}, val_loss: {valLoss}\n"
+                                f"--------------------\n")
+                            sys.stdout.flush()
+
+                            losses[myPid][p].append([curTime, policyLoss.item(), valLoss.item()])
+                        else:
+                            storages[myPid][p].compute_returns(0, const.GAMMA)
+                            meanLoss = env.agent.update(storages[myPid][p])
+                            storages[myPid][p].clear_storage()
+                            print(f"--------------------\n"
+                                f"Network updated: loss: {meanLoss}\n"
+                                f"--------------------\n")
+                            sys.stdout.flush()
+                            losses[myPid][p].append([curTime, meanLoss.item()])
+
+                        timeSteps[myPid][p] = 0
+                        isFirstRewards[myPid][p] = True
+                        
+                else:
+                    with torch.no_grad():
+                        actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                        returnObj[p] = actionIdx
 
         # Release
         if args.isTrain: lock.release()
@@ -224,6 +237,11 @@ class Predicter(Resource):
 class Collector(Resource):
     def get(self):
         global losses, stats
+
+        timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+        log_fp = open('run_log.txt', 'a')
+        log_fp.write(f"\nSave model/stats at {timestr}")
+        log_fp.close()
         
         if args.isTrain:
             print("Saving model...")
@@ -231,7 +249,6 @@ class Collector(Resource):
 
             lock.acquire()
             print("Saving losses..")
-            timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
             json_obj = json.dumps(losses)
             lock.release()
 
@@ -242,7 +259,6 @@ class Collector(Resource):
         else:
             lock.acquire()
             print("Saving stats..")
-            timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
             json_obj = json.dumps(stats)
             lock.release()
 
@@ -276,6 +292,8 @@ if __name__ == "__main__":
         agent = A2C(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'REINFORCE':
         agent = REINFORCE(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
+    elif args.algo == 'ORIGINAL':
+        agent = None
     else:
         print('Invalid Algorithm! Terminating..')
         sys.exit(1)
@@ -287,4 +305,18 @@ if __name__ == "__main__":
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS)
     ssl_context.load_cert_chain(certfile='./cert/cert.crt', keyfile='./cert/cert.key')
 
-    app.run(debug=True, host='0.0.0.0', port=9005, ssl_context=ssl_context)
+    start_timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+    log_fp = open('run_log.txt', 'a')
+    log_fp.write("\n###### RUN ######")
+    log_fp.write(f"\nStart Time: {start_timestr}")
+    log_fp.write(f"\nALGORITHM: {args.algo}")
+    log_fp.write(f"\nRUN MODE: {'TRAIN' if args.isTrain else 'TEST'}")
+    log_fp.write(f"\nPRETRAINED: {args.modelPath if args.modelPath else 'NO'}")
+    log_fp.write("\nCurrent config: ")
+    log_fp.write(f"\nUPDATE_INTERVAL: {const.UPDATE_INTERVAL}")
+    log_fp.write(f"\nGAMMA: {const.GAMMA}")
+    log_fp.write(f"\nQOE_PARAM: {const.QOE_PARAM}")
+    log_fp.close()
+
+
+    app.run(debug=True, host='0.0.0.0', port=9005, ssl_context=ssl_context, use_reloader=False)
