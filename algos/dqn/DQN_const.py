@@ -1,0 +1,12 @@
+# Constants/Hyperparameters for DQN
+
+BETAS = (0.9, 0.999)
+GAMMA = 0.98
+
+EPSILON = 0.9
+DEC_EPSILON = 1e-5
+MIN_EPSILON = 0.1
+
+REPLACE_NETWORK_COUNT = 50
+
+LR = 0.001
