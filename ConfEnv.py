@@ -1,10 +1,12 @@
 # This environment is not affiliated with pettingZoo or gym
 # I made this to managing participants, observations
 
+import torch
 import functools
 import copy
 import numpy as np
 import const
+import random
 
 class ConfEnv():
     def __init__(self):
@@ -52,3 +54,14 @@ class ConfEnv():
 
     def getObservation(self, pid, oppoPid):
         return self.observations[pid][oppoPid]
+
+    def getRandomGoal(self):
+        rand_loss = [random.random() for r in range(self.historySize)]
+        rand_delay = [random.random() for r in range(self.historySize)]
+        rand_jitter = [random.uniform(const.MIN_JITTER_MS, const.MAX_JITTER_MS) for r in range(self.historySize)]
+        rand_bandwidth = [random.uniform(0.0, 5.0) for r in range(self.historySize)]
+
+        rand_goal_ = rand_loss + rand_delay + rand_jitter + rand_bandwidth
+        rand_goal = torch.Tensor(rand_goal_)
+        return rand_goal
+

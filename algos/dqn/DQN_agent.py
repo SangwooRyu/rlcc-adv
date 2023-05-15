@@ -42,9 +42,7 @@ class DQN:
 
         self.experience_replay_memory = ExperienceReplayMemory(MEMORY_SIZE, state_dim)
 
-    def store_experience(self, storage):
-        idx = len(storage.states) - 2        
-
+    def store_experience(self, storage, idx):
         self.experience_replay_memory.add_experience(state=storage.states[idx], action=storage.actions[idx],
                                                     reward=storage.rewards[idx], next_state=storage.states[idx + 1])
 

@@ -10,7 +10,6 @@ class ExperienceReplayMemory(object):
         self.counter = 0
 
         # initializes the state, next_state, action, reward, and terminal experience memory
-        print(type(input_dims))
         self.state_memory = np.zeros((memory_size, input_dims), dtype=np.float32)
         self.next_state_memory = np.zeros((memory_size, input_dims), dtype=np.float32)
         self.reward_memory = np.zeros(memory_size, dtype=np.float32)

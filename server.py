@@ -27,6 +27,7 @@ from algos.ppo.PPO_agent import PPO
 from algos.a2c.A2C_agent import A2C
 from algos.reinforce.REINFORCE_agent import REINFORCE
 from algos.dqn.DQN_agent import DQN
+from algos.dqn.DQN_HER_agent import DQNwithHER
 
 # Global variables
 app = Flask(__name__)
@@ -39,6 +40,7 @@ log_fp = None
 
 storages = {}
 timeSteps = {}
+goals = {}
 isFirstRewards = {}
 losses = {}
 stats = {}
@@ -104,6 +106,9 @@ class Predicter(Resource):
         if myPid not in timeSteps:
             timeSteps[myPid] = {}
 
+        if myPid not in goals:
+            goals[myPid] = {}
+
         if myPid not in isFirstRewards:
             isFirstRewards[myPid] = {}
 
@@ -123,6 +128,9 @@ class Predicter(Resource):
 
             if p not in timeSteps[myPid]:
                 timeSteps[myPid][p] = 0
+
+            if p not in goals[myPid]:
+                goals[myPid][p] = env.getRandomGoal()
 
             if p not in isFirstRewards[myPid]:
                 isFirstRewards[myPid][p] = True
@@ -182,8 +190,11 @@ class Predicter(Resource):
                 state = torch.Tensor(state_)
 
                 if args.isTrain:
-                    if args.algo == 'DQN':
-                        actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                    if args.algo == 'DQN' or args.algo == 'DQN-HER':
+                        if args.algo == 'DQN-HER':
+                            actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain, goals[myPid][p])
+                        else:
+                            actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
                         returnObj[p] = actionIdx
 
                         if not isFirstRewards[myPid][p]:
@@ -198,10 +209,21 @@ class Predicter(Resource):
                         endOfEpisode = timeSteps[myPid][p] >= const.UPDATE_INTERVAL
 
                         if len(storages[myPid][p].states) > 1:
-                            env.agent.store_experience(storages[myPid][p])
+                            targetIdx = len(storages[myPid][p].states) - 2
+                            if args.algo == 'DQN-HER':
+                                env.agent.store_experience(storages[myPid][p], goals[myPid][p], targetIdx)
+                            else:
+                                env.agent.store_experience(storages[myPid][p], targetIdx)
                             env.agent.update(losses[myPid][p], curTime, endOfEpisode)
 
                         if endOfEpisode:
+                            if args.algo == 'DQN-HER' and len(storages[myPid][p].states) > 1:
+                                newGoal = state.clone().detach()
+                                epLen = len(storages[myPid][p].states) - 1 # reward is shorter than states
+                                for i in range(epLen):
+                                    env.agent.store_experience(storages[myPid][p], newGoal, i)
+                                    env.agent.update(losses[myPid][p], curTime, True if i == epLen - 1 else False)
+
                             storages[myPid][p].clear_storage()
                             timeSteps[myPid][p] = 0
                             isFirstRewards[myPid][p] = True
@@ -230,7 +252,11 @@ class Predicter(Resource):
                         
                 else:
                     with torch.no_grad():
-                        actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                        if args.algo == 'DQN-HER':
+                            goals[myPid][p] = env.getRandomGoal()
+                            actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain, goals[myPid][p])
+                        else:
+                            actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
                         returnObj[p] = actionIdx
 
         # Release
@@ -298,6 +324,8 @@ if __name__ == "__main__":
         agent = REINFORCE(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'DQN':
         agent = DQN(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
+    elif args.algo == 'DQN-HER':
+        agent = DQNwithHER(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'ORIGINAL':
         agent = None
     else:
