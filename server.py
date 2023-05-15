@@ -26,6 +26,7 @@ from algos.storage import Storage
 from algos.ppo.PPO_agent import PPO
 from algos.a2c.A2C_agent import A2C
 from algos.reinforce.REINFORCE_agent import REINFORCE
+from algos.dqn.DQN_agent import DQN
 
 # Global variables
 app = Flask(__name__)
@@ -181,26 +182,51 @@ class Predicter(Resource):
                 state = torch.Tensor(state_)
 
                 if args.isTrain:
-                    actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
-                    returnObj[p] = actionIdx
+                    if args.algo == 'DQN':
+                        actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                        returnObj[p] = actionIdx
 
-                    if not isFirstRewards[myPid][p]:
-                        reward = calculateReward(env.getObservation(myPid, p))
-                        storages[myPid][p].rewards.append(reward)
-                    else:
-                        isFirstRewards[myPid][p] = False
+                        if not isFirstRewards[myPid][p]:
+                            reward = calculateReward(env.getObservation(myPid, p))
+                            storages[myPid][p].rewards.append(reward)
+                        else:
+                            isFirstRewards[myPid][p] = False
 
-                    if timeSteps[myPid][p] < const.UPDATE_INTERVAL:
                         timeSteps[myPid][p] += 1
-                    else:
-                        storages[myPid][p].actions.pop()
-                        storages[myPid][p].states.pop()
-                        storages[myPid][p].logprobs.pop()
-                        
-                        env.agent.update(storages[myPid][p], state, losses[myPid][p], curTime)
 
-                        timeSteps[myPid][p] = 0
-                        isFirstRewards[myPid][p] = True
+                        # Use this as a max episode length
+                        endOfEpisode = timeSteps[myPid][p] >= const.UPDATE_INTERVAL
+
+                        if len(storages[myPid][p].states) > 1:
+                            env.agent.store_experience(storages[myPid][p])
+                            env.agent.update(losses[myPid][p], curTime, endOfEpisode)
+
+                        if endOfEpisode:
+                            storages[myPid][p].clear_storage()
+                            timeSteps[myPid][p] = 0
+                            isFirstRewards[myPid][p] = True
+
+                    else:
+                        actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
+                        returnObj[p] = actionIdx
+
+                        if not isFirstRewards[myPid][p]:
+                            reward = calculateReward(env.getObservation(myPid, p))
+                            storages[myPid][p].rewards.append(reward)
+                        else:
+                            isFirstRewards[myPid][p] = False
+
+                        if timeSteps[myPid][p] < const.UPDATE_INTERVAL:
+                            timeSteps[myPid][p] += 1
+                        else:
+                            storages[myPid][p].actions.pop()
+                            storages[myPid][p].states.pop()
+                            storages[myPid][p].logprobs.pop()
+                            
+                            env.agent.update(storages[myPid][p], state, losses[myPid][p], curTime)
+
+                            timeSteps[myPid][p] = 0
+                            isFirstRewards[myPid][p] = True
                         
                 else:
                     with torch.no_grad():
@@ -270,6 +296,8 @@ if __name__ == "__main__":
         agent = A2C(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'REINFORCE':
         agent = REINFORCE(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
+    elif args.algo == 'DQN':
+        agent = DQN(const.STATE_DIM, const.ACTION_DIM, args.modelPath)
     elif args.algo == 'ORIGINAL':
         agent = None
     else:
