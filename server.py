@@ -349,6 +349,8 @@ if __name__ == "__main__":
     log_fp.write("\nCurrent config: ")
     log_fp.write(f"\nUPDATE_INTERVAL: {const.UPDATE_INTERVAL}")
     log_fp.write(f"\nQOE_PARAM: {const.QOE_PARAM}")
+    if args.algo == 'DQN':
+        agent.print_const(log_fp)
     log_fp.close()
 
 

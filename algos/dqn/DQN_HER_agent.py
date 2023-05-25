@@ -48,7 +48,7 @@ class DQNwithHER:
                                                     goal=goal)
 
     def select_action(self, state, storage, is_train, goal):
-        if np.random.random() > self.epsilon:
+        if np.random.random() > self.epsilon or not is_train:
             cat_state_goal = torch.cat((state, goal), 0)
             state = torch.FloatTensor(state.reshape(1, -1)).to(self.device)
             cat_state = torch.FloatTensor(cat_state_goal.reshape(1, -1)).to(self.device)

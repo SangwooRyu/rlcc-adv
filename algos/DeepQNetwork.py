@@ -10,8 +10,21 @@ class DeepQNetwork(nn.Module):
 
         # Same network structure as ActorCritic
         # But only remove softmax at the end to use epsilon greedy later
+
+        # base
+        # self.network = nn.Sequential(
+        #     nn.Linear(state_dim, 64),
+        #     nn.Tanh(),
+        #     nn.Linear(64, 32),
+        #     nn.Tanh(),
+        #     nn.Linear(32, action_dim)
+        # )
+
+        # deep
         self.network = nn.Sequential(
             nn.Linear(state_dim, 64),
+            nn.Tanh(),
+            nn.Linear(64, 64),
             nn.Tanh(),
             nn.Linear(64, 32),
             nn.Tanh(),

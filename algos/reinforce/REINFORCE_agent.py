@@ -18,6 +18,8 @@ class PolicyNet(nn.Module):
         self.network = nn.Sequential(
             nn.Linear(state_dim, 64),
             nn.Tanh(),
+            nn.Linear(64, 64),
+            nn.Tanh(),
             nn.Linear(64, 32),
             nn.Tanh(),
             nn.Linear(32, action_dim),

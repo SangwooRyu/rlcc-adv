@@ -47,7 +47,7 @@ class DQN:
                                                     reward=storage.rewards[idx], next_state=storage.states[idx + 1])
 
     def select_action(self, state, storage, is_train):
-        if np.random.random() > self.epsilon:
+        if np.random.random() > self.epsilon or not is_train:
             state = torch.FloatTensor(state.reshape(1, -1)).to(self.device)
             actions = self.q_eval.forward(state)
             action = torch.argmax(actions).item()
@@ -111,3 +111,13 @@ class DQN:
 
     def save_model(self, data_path):
         torch.save(self.q_eval.state_dict(), '{}dqn_{}.pth'.format(data_path, time.strftime("%Y_%m_%d_%H_%M_%S", time.localtime())))
+
+    def print_const(self, fp):
+        fp.write("\nAlgorithm hyperparameter: ")
+        fp.write(f"\nMEMORY_SIZE: {MEMORY_SIZE}")
+        fp.write(f"\nBATCH_SIZE: {BATCH_SIZE}")
+        fp.write(f"\nEPSILON: {EPSILON}")
+        fp.write(f"\nDEC_EPSILON: {DEC_EPSILON}")
+        fp.write(f"\nMIN_EPSILON: {MIN_EPSILON}")
+        fp.write(f"\nREPLACE_NETWORK_COUNT: {REPLACE_NETWORK_COUNT}")
+        fp.write(f"\nLR: {LR}")
