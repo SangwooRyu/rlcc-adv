@@ -26,7 +26,7 @@ def get_summary(data_path):
 
     for p1 in data:
         for p2 in data[p1]:
-            for [timestamp, recvRate, lossRate, rtt, jitter] in data[p1][p2]:
+            for [timestamp, recvRate, lossRate, rtt, jitter, available_bw, layer_idx] in data[p1][p2]:
                 sumRecvRate += recvRate
                 sumLossRate += lossRate
                 sumRtt += rtt
@@ -39,6 +39,7 @@ def get_summary(data_path):
 if __name__ == '__main__':
     DIR_PATH = './result'
     files = sorted(os.listdir(DIR_PATH))
+    print(f"Filename: [recvRate(Mbps), lossRate(%), rtt(s), jitter(ms)]")
     for file in files:
         if os.path.isdir(f"{DIR_PATH}/{file}"):
             continue

@@ -14,6 +14,11 @@ import numpy as np
 import json
 from datetime import datetime
 
+import scienceplots
+import matplotlib.pyplot as plt
+plt.style.use(['science','ieee', 'no-latex'])
+plt.rcParams.update({'font.size': 12})
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -44,6 +49,7 @@ goals = {}
 isFirstRewards = {}
 losses = {}
 stats = {}
+cumRewards = []
 
 parser = argparse.ArgumentParser(description='RLCC Server')
 parser.add_argument('--isTrain', default=False, action=argparse.BooleanOptionalAction)
@@ -75,7 +81,6 @@ def calculateNormDelay(value):
 def calculateReward(data):
     fluctuationPenalty = np.sum(np.abs(np.array(data['throughput']) - np.array(data['prev_throughput'])))
     reward = const.QOE_PARAM[0] * sum(data['throughput']) - \
-            const.QOE_PARAM[1] * sum(data['packetLoss']) - \
             const.QOE_PARAM[2] * sum(data['delay']) - \
             const.QOE_PARAM[3] * fluctuationPenalty
     return reward
@@ -86,7 +91,7 @@ class Predicter(Resource):
         # Lock
         if args.isTrain: lock.acquire()
 
-        global storages, timeSteps, isFirstRewards, losses, stats
+        global storages, timeSteps, isFirstRewards, losses, stats, cumRewards
         
         curTime = time.time()
         data = request.json
@@ -164,7 +169,7 @@ class Predicter(Resource):
             if not args.isTrain:
                 if p not in stats[myPid]:
                     stats[myPid][p] = []
-                stats[myPid][p].append([curTime, env.getObservation(myPid, p)['throughput'][0], env.getObservation(myPid, p)['packetLoss'][0], env.getObservation(myPid, p)['delay'][0], env.getObservation(myPid, p)['jitter'][0]])
+                stats[myPid][p].append([curTime, env.getObservation(myPid, p)['throughput'][0], env.getObservation(myPid, p)['packetLoss'][0], env.getObservation(myPid, p)['delay'][0], env.getObservation(myPid, p)['jitter'][0], env.getObservation(myPid, p)['bandwidth'][0], targetIdx])
 
         # Infer target layer idx and return
         returnObj = {}
@@ -183,8 +188,8 @@ class Predicter(Resource):
                 if p == "Summary":
                     continue
 
-                state_ = env.getObservation(myPid, p)['packetLoss'] + \
-                            env.getObservation(myPid, p)['delay'] + \
+                # state_ = env.getObservation(myPid, p)['packetLoss'] + \
+                state_ = env.getObservation(myPid, p)['delay'] + \
                             env.getObservation(myPid, p)['jitter'] + \
                             env.getObservation(myPid, p)['bandwidth']
                 state = torch.Tensor(state_)
@@ -245,7 +250,8 @@ class Predicter(Resource):
                             storages[myPid][p].states.pop()
                             storages[myPid][p].logprobs.pop()
                             
-                            env.agent.update(storages[myPid][p], state, losses[myPid][p], curTime)
+                            inter_reward = env.agent.update(storages[myPid][p], state, losses[myPid][p], curTime)
+                            cumRewards.append(inter_reward)
 
                             timeSteps[myPid][p] = 0
                             isFirstRewards[myPid][p] = True
@@ -258,6 +264,7 @@ class Predicter(Resource):
                         else:
                             actionIdx = env.agent.select_action(state, storages[myPid][p], args.isTrain)
                         returnObj[p] = actionIdx
+                        # print(f"Participant {myPid} to {p} choose {actionIdx}")
 
         # Release
         if args.isTrain: lock.release()
@@ -266,7 +273,7 @@ class Predicter(Resource):
 @api.route('/save')
 class Collector(Resource):
     def get(self):
-        global losses, stats
+        global losses, stats, cumRewards
 
         timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
         log_fp = open('run_log.txt', 'a')
@@ -286,6 +293,21 @@ class Collector(Resource):
             resfile = open(f'./result/{filename_}', "w")
             resfile.write(json_obj)
             resfile.close()
+
+            if len(cumRewards) != 0:
+                lock.acquire()
+                print("Saving cumulative reward curve..")
+                count_arr = range(len(cumRewards))
+                figure, ax = plt.subplots(figsize=(10, 8))
+                line, = ax.plot(count_arr, cumRewards, label='Average Reward')
+                ax.set_xlim(0, len(count_arr) + 10)
+                ax.set_ylim(min(cumRewards) - 50, max(cumRewards) + 50)
+                plt.xlabel("Number of Updates")
+                plt.ylabel("Average Reward")
+                plt.savefig(f'./result/plot/result_reward_curve_{timestr}.png', dpi=300, format='png')
+                plt.clf()
+                lock.release()
+
         else:
             lock.acquire()
             print("Saving stats..")
@@ -339,7 +361,8 @@ if __name__ == "__main__":
     ssl_context = ssl.SSLContext(ssl.PROTOCOL_TLS)
     ssl_context.load_cert_chain(certfile='./cert/cert.crt', keyfile='./cert/cert.key')
 
-    start_timestr = datetime.now().strftime("%Y%m%d-%H%M%S")
+    start_time = datetime.now()
+    start_timestr = start_time.strftime("%Y%m%d-%H%M%S")
     log_fp = open('run_log.txt', 'a')
     log_fp.write("\n###### RUN ######")
     log_fp.write(f"\nStart Time: {start_timestr}")

@@ -16,6 +16,7 @@ class PPO:
         self.betas = BETAS
         self.ppo_clip = PPO_CLIP
         self.ppo_epoch = K_EPOCHS
+        self.ent_coeff = ENT_COEFF
         self.use_gae = use_gae
         self.state_dim = state_dim
         self.action_dim = action_dim
@@ -64,6 +65,7 @@ class PPO:
         old_action_logprobs = torch.squeeze(torch.stack(storage.logprobs), 1).to(self.device).detach()
         # old_returns = torch.squeeze(torch.stack(storage.returns), 1).to(self.device).detach()
         old_returns = torch.tensor(storage.returns).to(self.device)
+        avg_reward = torch.mean(old_returns).item()
         old_returns = (old_returns - old_returns.mean()) / (old_returns.std() + 1e-5)
 
         for t in range(self.ppo_epoch):
@@ -72,18 +74,18 @@ class PPO:
             advantages = old_returns - state_values.detach()
 
             surr1 = ratios * advantages
-            surr2 = torch.clamp(ratios, 1-self.ppo_clip, 1+self.ppo_clip) * advantages
+            surr2 = torch.clamp(ratios, 1 - self.ppo_clip, 1 + self.ppo_clip) * advantages
             # Actor loss
-            policy_loss = -torch.min(surr1, surr2).mean()
+            policy_loss = -torch.min(surr1, surr2)
             # Critic loss
-            value_loss = 0.5 * (state_values - old_returns).pow(2).mean()
+            value_loss = 0.5 * (state_values - old_returns).pow(2).mean() - self.ent_coeff * dist_entropy
             loss = policy_loss + value_loss
 
             self.optimizer.zero_grad()
-            loss.backward()
+            loss.mean().backward()
             self.optimizer.step()
-            episode_policy_loss += policy_loss.detach()
-            episode_value_loss += value_loss.detach()
+            episode_policy_loss += policy_loss.mean().detach()
+            episode_value_loss += value_loss.mean().detach()
 
         self.policy_old.load_state_dict(self.policy.state_dict())
         ## UPDATE_END ##
@@ -99,7 +101,7 @@ class PPO:
 
         losses.append([timestamp, policy_loss.item(), value_loss.item()])
         
-        return
+        return avg_reward
 
     def save_model(self, data_path):
         torch.save(self.policy.state_dict(), '{}ppo_{}.pth'.format(data_path, time.strftime("%Y_%m_%d_%H_%M_%S", time.localtime())))
